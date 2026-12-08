@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ app_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <!-- Chart.js loaded from jsDelivr CDN; dashboard handles offline fallback gracefully -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}" defer></script>
+</head>
+<body
+  data-default-interval="{{ default_interval }}"
+  data-min-interval="{{ min_interval }}"
+  data-max-interval="{{ max_interval }}"
+  data-default-attempts="{{ default_attempts }}"
+  data-min-attempts="{{ min_attempts }}"
+  data-max-attempts="{{ max_attempts }}"
+>
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="brand-block">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+        </div>
+        <div>
+          <h1>{{ app_name }}</h1>
+          <p class="subtitle">Real-time host reachability, HTTP/DNS checks, latency telemetry, and CSV reporting</p>
+        </div>
+      </div>
+
+      <div class="header-status-group">
+        <div class="status-pill" id="header-connectivity-pill" role="status" aria-live="polite">
+          <span class="status-dot dot-neutral" id="header-connectivity-dot"></span>
+          <span id="header-connectivity-text">Checking connectivity...</span>
+        </div>
+        <div class="status-pill" id="header-monitor-pill" role="status" aria-live="polite">
+          <span class="status-dot dot-neutral" id="header-monitor-dot"></span>
+          <span id="header-monitor-text">Monitor: Stopped</span>
+        </div>
+        <button type="button" class="btn btn-secondary" id="export-csv-btn">
+          Export CSV
+        </button>
+      </div>
+    </header>
+
+    <div id="global-alert" class="alert hidden" role="alert" aria-live="assertive">
+      <span id="global-alert-text"></span>
+      <button type="button" class="alert-close" id="global-alert-close" aria-label="Dismiss message">&times;</button>
+    </div>
+
+    <main class="dashboard-main">
+      <!-- Row 1: Local Network Information & Quick Ping Test -->
+      <section class="grid-two-col" aria-label="Network Information and Ping Test">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Network Information</h2>
+              <p class="panel-subtitle">Local interface details &amp; configurable reachability probe</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="refresh-network-btn">
+              Refresh
+            </button>
+          </div>
+
+          <dl class="info-grid">
+            <div class="info-item">
+              <dt>Hostname</dt>
+              <dd id="net-hostname">—</dd>
+            </div>
+            <div class="info-item">
+              <dt>Primary Local IPv4</dt>
+              <dd id="net-local-ip" class="mono">—</dd>
+            </div>
+            <div class="info-item">
+              <dt>Operating System</dt>
+              <dd id="net-platform">—</dd>
+            </div>
+            <div class="info-item">
+              <dt>Connectivity Status</dt>
+              <dd id="net-connectivity-badge">
+                <span class="badge badge-neutral">Checking...</span>
+              </dd>
+            </div>
+            <div class="info-item">
+              <dt>Probe Target</dt>
+              <dd id="net-probe-target" class="mono">{{ connectivity_host }}:{{ connectivity_port }}</dd>
+            </div>
+            <div class="info-item">
+              <dt>Last Successful Check</dt>
+              <dd id="net-last-success" class="mono">Never</dd>
+            </div>
+          </dl>
+
+          <form id="connectivity-target-form" class="inline-probe-form" novalidate>
+            <label for="probe-host-input" class="sr-only">Connectivity Probe Host</label>
+            <input
+              type="text"
+              id="probe-host-input"
+              name="probe_host"
+              value="{{ connectivity_host }}"
+              placeholder="Probe host (e.g. 1.1.1.1)"
+              autocomplete="off"
+            >
+            <button type="submit" class="btn btn-secondary btn-sm" id="probe-check-btn">
+              Check Target
+            </button>
+          </form>
+          <p class="helper-note" id="net-connectivity-message">Waiting for initial connectivity check...</p>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Ping Test</h2>
+              <p class="panel-subtitle">On-demand ICMP reachability and round-trip latency test</p>
+            </div>
+          </div>
+
+          <div class="preset-row" aria-label="Ping Target Presets">
+            <span class="preset-label">Presets:</span>
+            <button type="button" class="preset-chip" data-preset-target="ping-target-input" data-value="127.0.0.1">127.0.0.1</button>
+            <button type="button" class="preset-chip" data-preset-target="ping-target-input" data-value="1.1.1.1">1.1.1.1</button>
+            <button type="button" class="preset-chip" data-preset-target="ping-target-input" data-value="8.8.8.8">8.8.8.8</button>
+            <button type="button" class="preset-chip" data-preset-target="ping-target-input" data-value="google.com">google.com</button>
+          </div>
+
+          <form id="ping-form" class="control-form" novalidate>
+            <div class="form-row">
+              <div class="field field-grow">
+                <label for="ping-target-input">Target Host or IPv4</label>
+                <input
+                  type="text"
+                  id="ping-target-input"
+                  name="target"
+                  placeholder="e.g. 8.8.8.8 or example.com"
+                  autocomplete="off"
+                  required
+                >
+              </div>
+              <div class="field field-narrow">
+                <label for="ping-attempts-input">Packets</label>
+                <input
+                  type="number"
+                  id="ping-attempts-input"
+                  name="attempts"
+                  min="{{ min_attempts }}"
+                  max="{{ max_attempts }}"
+                  value="{{ default_attempts }}"
+                  required
+                >
+              </div>
+              <div class="field field-action">
+                <button type="submit" class="btn btn-primary" id="ping-submit-btn">
+                  Run Ping
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <div id="ping-error" class="inline-error hidden" role="alert"></div>
+
+          <div id="ping-result-box" class="result-box empty-state-box">
+            <p class="muted-text">Enter a hostname or IPv4 address and click <strong>Run Ping</strong> to test connectivity.</p>
+          </div>
+        </article>
+      </section>
+
+      <!-- Row 2: HTTP Website Check & DNS Lookup -->
+      <section class="grid-two-col" aria-label="HTTP Check and DNS Lookup">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>HTTP / Website Uptime Check</h2>
+              <p class="panel-subtitle">Verify web endpoints even when ICMP ping is blocked</p>
+            </div>
+          </div>
+
+          <form id="http-form" class="control-form" novalidate>
+            <div class="form-row">
+              <div class="field field-grow">
+                <label for="http-url-input">Website URL</label>
+                <input
+                  type="text"
+                  id="http-url-input"
+                  name="url"
+                  placeholder="e.g. https://example.com"
+                  autocomplete="off"
+                  required
+                >
+              </div>
+              <div class="field field-action">
+                <button type="submit" class="btn btn-primary" id="http-submit-btn">
+                  Check URL
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <div id="http-error" class="inline-error hidden" role="alert"></div>
+
+          <div id="http-result-box" class="result-box empty-state-box">
+            <p class="muted-text">Enter an <span class="mono">http://</span> or <span class="mono">https://</span> URL to verify HTTP status and latency.</p>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>DNS Lookup</h2>
+              <p class="panel-subtitle">Resolve a domain name to its IPv4 A records</p>
+            </div>
+          </div>
+
+          <form id="dns-form" class="control-form" novalidate>
+            <div class="form-row">
+              <div class="field field-grow">
+                <label for="dns-target-input">Domain Name</label>
+                <input
+                  type="text"
+                  id="dns-target-input"
+                  name="target"
+                  placeholder="e.g. google.com or github.com"
+                  autocomplete="off"
+                  required
+                >
+              </div>
+              <div class="field field-action">
+                <button type="submit" class="btn btn-secondary" id="dns-submit-btn">
+                  Resolve DNS
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <div id="dns-error" class="inline-error hidden" role="alert"></div>
+
+          <div id="dns-result-box" class="result-box empty-state-box">
+            <p class="muted-text">Enter a domain name and click <strong>Resolve DNS</strong> to inspect its IPv4 records.</p>
+          </div>
+        </article>
+      </section>
+
+      <!-- Row 3: Continuous Monitoring Controls -->
+      <section class="panel" aria-label="Continuous Monitoring Controls">
+        <div class="panel-header">
+          <div>
+            <h2>Continuous Monitoring</h2>
+            <p class="panel-subtitle">Background reachability checks ({{ min_interval }}–{{ max_interval }}s interval) with latency &amp; downtime alerts</p>
+          </div>
+          <div class="monitor-meta" id="monitor-session-meta">Idle</div>
+        </div>
+
+        <div class="preset-row" aria-label="Monitor Target Presets">
+          <span class="preset-label">Quick Target:</span>
+          <button type="button" class="preset-chip" data-preset-target="monitor-target-input" data-value="127.0.0.1">127.0.0.1</button>
+          <button type="button" class="preset-chip" data-preset-target="monitor-target-input" data-value="1.1.1.1">1.1.1.1</button>
+          <button type="button" class="preset-chip" data-preset-target="monitor-target-input" data-value="8.8.8.8">8.8.8.8</button>
+        </div>
+
+        <form id="monitor-form" class="control-form" novalidate>
+          <div class="form-row">
+            <div class="field field-grow">
+              <label for="monitor-target-input">Monitor Target (Host or IPv4)</label>
+              <input
+                type="text"
+                id="monitor-target-input"
+                name="target"
+                placeholder="e.g. 1.1.1.1 or google.com"
+                autocomplete="off"
+                required
+              >
+            </div>
+            <div class="field field-narrow">
+              <label for="monitor-interval-input">Interval (sec)</label>
+              <input
+                type="number"
+                id="monitor-interval-input"
+                name="interval"
+                min="{{ min_interval }}"
+                max="{{ max_interval }}"
+                value="{{ default_interval }}"
+                required
+              >
+            </div>
+            <div class="field field-narrow">
+              <label for="monitor-latency-threshold">Warn Latency (ms)</label>
+              <input
+                type="number"
+                id="monitor-latency-threshold"
+                name="latency_threshold_ms"
+                min="1"
+                max="60000"
+                value="{{ default_latency_threshold|int }}"
+              >
+            </div>
+            <div class="field field-narrow">
+              <label for="monitor-failure-threshold">Fail Alert (checks)</label>
+              <input
+                type="number"
+                id="monitor-failure-threshold"
+                name="failure_alert_threshold"
+                min="1"
+                max="100"
+                value="{{ default_failure_threshold }}"
+              >
+            </div>
+            <div class="field field-actions-group">
+              <button type="submit" class="btn btn-success" id="monitor-start-btn">
+                Start Monitoring
+              </button>
+              <button type="button" class="btn btn-danger" id="monitor-stop-btn" disabled>
+                Stop Monitoring
+              </button>
+              <button type="button" class="btn btn-ghost" id="monitor-clear-btn" disabled>
+                Clear History
+              </button>
+            </div>
+          </div>
+        </form>
+        <div id="monitor-error" class="inline-error hidden" role="alert"></div>
+        <div id="monitor-threshold-alert" class="threshold-alert hidden" role="status" aria-live="polite"></div>
+      </section>
+
+      <!-- Row 4: Key Metrics Cards (8 balanced cards) -->
+      <section class="metrics-grid" aria-label="Monitoring Statistics">
+        <article class="metric-card">
+          <span class="metric-label">Monitor State</span>
+          <strong class="metric-value" id="metric-state">Stopped</strong>
+          <span class="metric-sub" id="metric-target-sub">No active target</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">Uptime</span>
+          <strong class="metric-value" id="metric-uptime">—</strong>
+          <span class="metric-sub" id="metric-uptime-sub">No samples yet</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">Total Checks</span>
+          <strong class="metric-value" id="metric-total-checks">0</strong>
+          <span class="metric-sub" id="metric-checks-breakdown">0 passed · 0 failed</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">Packet Loss</span>
+          <strong class="metric-value" id="metric-packet-loss">—</strong>
+          <span class="metric-sub" id="metric-failed-sub">0 failed checks</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">Average Latency</span>
+          <strong class="metric-value" id="metric-avg-latency">—</strong>
+          <span class="metric-sub">Mean of online checks</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">Latest Latency</span>
+          <strong class="metric-value" id="metric-latest-latency">—</strong>
+          <span class="metric-sub" id="metric-latest-time">Awaiting sample</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">Min / Max Latency</span>
+          <strong class="metric-value metric-value-sm" id="metric-minmax-latency">—</strong>
+          <span class="metric-sub">Observed RTT range</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">Jitter</span>
+          <strong class="metric-value" id="metric-jitter">—</strong>
+          <span class="metric-sub">Mean latency variation</span>
+        </article>
+      </section>
+
+      <!-- Row 5: Charts -->
+      <section class="grid-two-col" aria-label="Monitoring Charts">
+        <article class="panel chart-panel">
+          <div class="panel-header">
+            <div>
+              <h2>Response Time Over Time</h2>
+              <p class="panel-subtitle">Round-trip latency in milliseconds (ms)</p>
+            </div>
+          </div>
+          <div class="chart-wrapper">
+            <div id="latency-chart-empty" class="chart-empty-state">
+              Start continuous monitoring to visualize response time trends.
+            </div>
+            <canvas id="latency-chart" aria-label="Response time line chart"></canvas>
+          </div>
+        </article>
+
+        <article class="panel chart-panel">
+          <div class="panel-header">
+            <div>
+              <h2>Online / Offline Status History</h2>
+              <p class="panel-subtitle">Sample availability timeline (1 = Online, 0 = Offline)</p>
+            </div>
+          </div>
+          <div class="chart-wrapper">
+            <div id="status-chart-empty" class="chart-empty-state">
+              Start continuous monitoring to track host availability over time.
+            </div>
+            <canvas id="status-chart" aria-label="Online and offline status chart"></canvas>
+          </div>
+        </article>
+      </section>
+
+      <!-- Row 6: Recent Monitoring Activity Table -->
+      <section class="panel" aria-label="Recent Monitoring Activity">
+        <div class="panel-header">
+          <div>
+            <h2>Recent Monitoring Activity</h2>
+            <p class="panel-subtitle">Latest checks collected in bounded in-memory history</p>
+          </div>
+          <span class="muted-text" id="history-count-label">0 samples</span>
+        </div>
+
+        <div class="table-container">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th scope="col">Timestamp</th>
+                <th scope="col">Target</th>
+                <th scope="col">Status</th>
+                <th scope="col">Response Time</th>
+                <th scope="col">Packets</th>
+                <th scope="col">Message / Error</th>
+              </tr>
+            </thead>
+            <tbody id="history-table-body">
+              <tr>
+                <td colspan="6" class="table-empty-cell">
+                  No monitoring samples recorded yet. Start monitoring above to begin collecting data.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
